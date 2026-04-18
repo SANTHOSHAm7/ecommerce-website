@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Dashboard</title>
+
+<link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+
+<!-- SIDEBAR -->
+<div class="sidebar">
+    <h2>🛍 Menu</h2>
+
+    <div class="menu-item active" data-section="dashboard" onclick="showSection('dashboard')">Dashboard</div>
+    <div class="menu-item" data-section="discover" onclick="showSection('discover')">Discover</div>
+    <div class="menu-item" data-section="products" onclick="showSection('products')">Products</div>
+    <div class="menu-item" data-section="sales" onclick="showSection('sales')">Sales</div>
+    <div class="menu-item" data-section="team" onclick="showSection('team')">Team</div>
+    <div class="menu-item" data-section="email" onclick="showSection('email')">Email</div>
+    <div class="menu-item" data-section="checkout" onclick="showSection('checkout')">Checkout</div>
+</div>
+
+<!-- MAIN -->
+<div class="main">
+
+    <div id="dashboard" class="section active"></div>
+
+    <div id="discover" class="section"></div>
+
+    <!-- 🔥 FIXED -->
+    <div id="products" class="section"></div>
+
+    <div id="sales" class="section"></div>
+
+    <div id="team" class="section"></div>
+
+    <div id="email" class="section"></div>
+
+    <div id="checkout" class="section"></div>
+
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
