@@ -1,3 +1,151 @@
+const BACKEND_PORT = 5000;
+
+function getBackendCandidates() {
+    const host = window.location.hostname;
+    const candidates = [];
+
+    if (host && host !== "localhost" && host !== "127.0.0.1") {
+        candidates.push(`http://${host}:${BACKEND_PORT}`);
+    }
+    candidates.push(`http://localhost:${BACKEND_PORT}`);
+    candidates.push(`http://127.0.0.1:${BACKEND_PORT}`);
+
+    return candidates;
+}
+
+let backendBaseUrl = getBackendCandidates()[0];
+
+function apiUrl(path) {
+    const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+    return `${backendBaseUrl}${normalizedPath}`;
+}
+
+async function apiFetch(path, options) {
+    const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+    const candidates = getBackendCandidates();
+
+    let lastErr;
+    for (const base of candidates) {
+        try {
+            const res = await fetch(`${base}${normalizedPath}`, options);
+            backendBaseUrl = base; // cache the one that responded
+            return res;
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+
+    throw lastErr || new Error("Backend not reachable");
+}
+
+async function apiJson(path, options) {
+    const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+    const candidates = getBackendCandidates();
+
+    let lastInvalid;
+    let lastErr;
+
+    for (const base of candidates) {
+        try {
+            const res = await fetch(`${base}${normalizedPath}`, options);
+            const text = await res.text();
+
+            try {
+                const data = text ? JSON.parse(text) : null;
+                backendBaseUrl = base; // cache the one that returns JSON
+                return { ok: res.ok, status: res.status, data };
+            } catch {
+                lastInvalid = { base, status: res.status, body: text };
+            }
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+
+    if (lastInvalid) {
+        return {
+            ok: false,
+            status: lastInvalid.status || 0,
+            data: {
+                success: false,
+                message: `Invalid JSON from backend (${lastInvalid.base})`,
+                raw: lastInvalid.body
+            }
+        };
+    }
+
+    throw lastErr || new Error("Backend not reachable");
+}
+
+async function readJsonFromResponse(res) {
+    const text = await res.text();
+    try {
+        return text ? JSON.parse(text) : null;
+    } catch {
+        return null;
+    }
+}
+
+function normalizeImageUrl(imagePath) {
+    if (typeof imagePath === "string" && imagePath.startsWith("/")) {
+        // encodeURI keeps existing % escapes and encodes spaces
+        return `${backendBaseUrl}${encodeURI(imagePath)}`;
+    }
+    return imagePath;
+}
+
+function placeholderUrlFromName(name) {
+    const safe = String(name ?? "Product");
+    return `${backendBaseUrl}/placeholder/${encodeURIComponent(safe)}`;
+}
+
+function onlineImageUrlFromName(name) {
+    const safe = String(name ?? "product");
+    return `https://picsum.photos/seed/${encodeURIComponent(safe)}/900/600`;
+}
+
+function onlineFallbackUrlFromName(name) {
+    const safe = String(name ?? "product");
+    return `https://picsum.photos/seed/${encodeURIComponent(`${safe}-fallback`)}/900/600`;
+}
+
+function getDisplayImageUrl(productLike) {
+    const name = productLike?.name ?? "Product";
+    const raw = productLike?.image;
+
+    // Hybrid:
+    // - Use local folder images when product.image is /images/...
+    // - Use explicit online image when product.image is https://...
+    // - For placeholders (/placeholder/...) or missing image, show an online image
+    if (typeof raw === "string" && raw.trim()) {
+        const trimmed = raw.trim();
+        if (/^https?:\/\//i.test(trimmed)) return trimmed;
+        if (trimmed.startsWith("/images/")) return normalizeImageUrl(trimmed);
+        if (trimmed.startsWith("/placeholder/")) return onlineImageUrlFromName(name);
+        if (trimmed.startsWith("/")) return normalizeImageUrl(trimmed);
+        return trimmed;
+    }
+
+    return onlineImageUrlFromName(name);
+}
+
+function escapeHtml(value) {
+    return String(value ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/\"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+}
+
+const productsPageState = {
+    all: [],
+    query: "",
+    minPrice: "",
+    maxPrice: "",
+    sort: "featured"
+};
+
 // ================= SWITCH SECTIONS =================
 function showSection(id) {
     console.log("Clicked:", id);
@@ -16,10 +164,16 @@ function showSection(id) {
     if (id === "dashboard") loadDashboard();
     if (id === "discover") loadDiscover();
     if (id === "products") loadProducts();
+    if (id === "cart") loadCart();
     if (id === "sales") loadSales();
     if (id === "team") loadTeam();
     if (id === "email") loadEmail();
     if (id === "checkout") loadCheckout();
+}
+
+function isSectionActive(id) {
+    const el = document.getElementById(id);
+    return Boolean(el && el.classList.contains("active"));
 }
 
 // ================= DASHBOARD =================
@@ -59,7 +213,7 @@ async function loadDashboard() {
                     <div style="opacity:.75;font-weight:600;margin-top:6px;">Example: <i>shoes.jpeg</i>, <i>watch.jpg</i></div>
                 </div>
                 <div class="card">
-                    ✅ Open <b>http://localhost:5000/add-sample</b>
+                    ✅ Open <b><a href="${apiUrl("/add-sample")}" target="_blank" rel="noopener noreferrer">${apiUrl("/add-sample")}</a></b>
                     <div style="opacity:.75;font-weight:600;margin-top:6px;">It will create products for each image</div>
                 </div>
                 <div class="card">
@@ -75,15 +229,15 @@ async function loadDashboard() {
             <div class="list" id="recent-cart"></div>
         `;
 
-        const [cartRes, productsRes, salesRes] = await Promise.all([
-            fetch("http://localhost:5000/cart"),
-            fetch("http://localhost:5000/products"),
-            fetch("http://localhost:5000/sales-summary")
+        const [cartWrap, productsWrap, salesWrap] = await Promise.all([
+            apiJson("/cart"),
+            apiJson("/products"),
+            apiJson("/sales-summary")
         ]);
 
-        const cart = await cartRes.json();
-        const products = await productsRes.json();
-        const sales = await salesRes.json();
+        const cart = cartWrap.data;
+        const products = productsWrap.data;
+        const sales = salesWrap.data;
 
         const cartItems = Array.isArray(cart) ? cart : [];
         const productsItems = Array.isArray(products) ? products : [];
@@ -115,12 +269,10 @@ async function loadDashboard() {
                 const topProducts = productsItems.slice(0, 8);
                 thumbs.innerHTML = topProducts
                     .map((p) => {
-                        const imageUrl = (typeof p.image === "string" && p.image.startsWith("/"))
-                            ? `http://localhost:5000${p.image}`
-                            : p.image;
+                        const imageUrl = getDisplayImageUrl(p);
                         return `
                             <div class="thumb card">
-                                <img src="${imageUrl}" alt="${p.name}" onerror="this.src='https://picsum.photos/200'" />
+                                <img src="${imageUrl}" alt="${escapeHtml(p.name)}" onerror="this.onerror=null;this.src='${placeholderUrlFromName(p.name)}'" />
                                 <div class="thumb-name">${p.name}</div>
                             </div>
                         `;
@@ -203,44 +355,290 @@ function loadDiscover() {
 // ================= PRODUCTS =================
 async function loadProducts() {
     try {
-        const res = await fetch("http://localhost:5000/products");
-        const products = await res.json();
+        const { ok, data } = await apiJson("/products");
 
-        let html = "<h1>📦 Products</h1><div class='grid'>";
-
-        if (products.length === 0) {
-            html += "<p>No products found</p>";
+        if (!ok) {
+            productsPageState.all = [];
+            document.getElementById("products").innerHTML = `
+                <h1>📦 Products</h1>
+                <div class="card">Unable to load products from backend.</div>
+                <div class="card" style="text-align:left;">${escapeHtml(data?.message || "Unknown error")}</div>
+            `;
+            return;
         }
 
-        products.forEach(p => {
-            const imageUrl = (typeof p.image === "string" && p.image.startsWith("/"))
-                ? `http://localhost:5000${p.image}`
-                : p.image;
+        const products = data;
+        productsPageState.all = Array.isArray(products) ? products : [];
 
-            html += `
-                <div class="card">
-                    <img src="${imageUrl}" width="200"
-                         onerror="this.src='https://picsum.photos/200'">
-                    <h3>${p.name}</h3>
-                    <p>₹${p.price}</p>
-                    <button onclick="addToCart('${p._id}')">🛒 Add to Cart</button>
+        document.getElementById("products").innerHTML = `
+            <div class="products-header">
+                <div>
+                    <h1 class="page-title">📦 Products</h1>
+                    <div class="page-subtitle" id="products-count"></div>
                 </div>
-            `;
+            </div>
+
+            <div class="card products-add-card">
+                <div class="products-add-title">➕ Add Product</div>
+                <div class="toolbar-row">
+                    <input id="add-name" placeholder="Product name" autocomplete="off" />
+                    <input id="add-price" type="number" inputmode="numeric" min="0" placeholder="Price ₹" />
+                    <input id="add-image" placeholder="Image URL (https://...) (optional)" autocomplete="off" />
+                    <select id="add-local-image" aria-label="Local image file">
+                        <option value="">Local image (optional)</option>
+                    </select>
+                    <button id="add-product-btn" type="button">Add</button>
+                </div>
+                <div class="products-add-actions">
+                    <button id="load-sample-btn" type="button">Load Sample Products</button>
+                </div>
+                <div class="products-add-hint">Tip: choose a local image OR paste an online Image URL. If empty, it will show an online image automatically.</div>
+            </div>
+
+            <div class="card products-toolbar">
+                <div class="toolbar-row">
+                    <input id="products-search" type="search" placeholder="Search products" autocomplete="off" />
+                    <input id="products-min" type="number" inputmode="numeric" min="0" placeholder="Min ₹" />
+                    <input id="products-max" type="number" inputmode="numeric" min="0" placeholder="Max ₹" />
+                    <select id="products-sort" aria-label="Sort products">
+                        <option value="featured">Sort: Featured</option>
+                        <option value="price-asc">Price: Low to High</option>
+                        <option value="price-desc">Price: High to Low</option>
+                        <option value="name-asc">Name: A to Z</option>
+                        <option value="name-desc">Name: Z to A</option>
+                    </select>
+                    <button id="products-clear" type="button">Clear</button>
+                </div>
+            </div>
+
+            <div class="grid" id="products-grid"></div>
+        `;
+
+        const searchEl = document.getElementById("products-search");
+        const minEl = document.getElementById("products-min");
+        const maxEl = document.getElementById("products-max");
+        const sortEl = document.getElementById("products-sort");
+        const clearEl = document.getElementById("products-clear");
+
+        const addNameEl = document.getElementById("add-name");
+        const addPriceEl = document.getElementById("add-price");
+        const addImageEl = document.getElementById("add-image");
+        const addLocalEl = document.getElementById("add-local-image");
+        const addBtnEl = document.getElementById("add-product-btn");
+        const loadSampleEl = document.getElementById("load-sample-btn");
+
+        // Populate local image dropdown (from backend IMGES) if endpoint is available.
+        try {
+            const imgWrap = await apiJson("/image-files");
+            const files = imgWrap?.data?.files;
+            if (addLocalEl && Array.isArray(files)) {
+                addLocalEl.innerHTML = `
+                    <option value="">Local image (optional)</option>
+                    ${files
+                        .map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`)
+                        .join("")}
+                `;
+            }
+        } catch (err) {
+            // ignore
+        }
+
+        if (searchEl) searchEl.value = productsPageState.query;
+        if (minEl) minEl.value = productsPageState.minPrice;
+        if (maxEl) maxEl.value = productsPageState.maxPrice;
+        if (sortEl) sortEl.value = productsPageState.sort;
+
+        const applyAndRender = () => renderProductsGrid();
+
+        searchEl?.addEventListener("input", (e) => {
+            productsPageState.query = e.target?.value ?? "";
+            applyAndRender();
+        });
+        minEl?.addEventListener("input", (e) => {
+            productsPageState.minPrice = e.target?.value ?? "";
+            applyAndRender();
+        });
+        maxEl?.addEventListener("input", (e) => {
+            productsPageState.maxPrice = e.target?.value ?? "";
+            applyAndRender();
+        });
+        sortEl?.addEventListener("change", (e) => {
+            productsPageState.sort = e.target?.value ?? "featured";
+            applyAndRender();
+        });
+        clearEl?.addEventListener("click", () => {
+            productsPageState.query = "";
+            productsPageState.minPrice = "";
+            productsPageState.maxPrice = "";
+            productsPageState.sort = "featured";
+            if (searchEl) searchEl.value = "";
+            if (minEl) minEl.value = "";
+            if (maxEl) maxEl.value = "";
+            if (sortEl) sortEl.value = "featured";
+            applyAndRender();
         });
 
-        html += "</div>";
+        async function refreshProductsFromApi() {
+            const wrap = await apiJson("/products");
+            const list = wrap.data;
+            productsPageState.all = Array.isArray(list) ? list : [];
+            renderProductsGrid();
+        }
 
-        document.getElementById("products").innerHTML = html;
+        addBtnEl?.addEventListener("click", async () => {
+            const name = String(addNameEl?.value ?? "").trim();
+            const price = Number(addPriceEl?.value);
+            const imageRaw = String(addImageEl?.value ?? "").trim();
+            const localFile = String(addLocalEl?.value ?? "").trim();
+
+            if (!name) {
+                alert("Enter product name");
+                return;
+            }
+            if (!Number.isFinite(price) || price < 0) {
+                alert("Enter a valid price");
+                return;
+            }
+
+            // Store preference in DB: online URL > local file > placeholder
+            // (UI will convert placeholder to online image automatically)
+            const image = imageRaw
+                ? imageRaw
+                : localFile
+                    ? `/images/${localFile}`
+                    : `/placeholder/${encodeURIComponent(name)}`;
+
+            try {
+                const addRes = await apiFetch("/add-product", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ name, price, image })
+                });
+
+                const resp = await readJsonFromResponse(addRes);
+                if (!addRes.ok || !resp?.success) {
+                    alert(resp?.message || "Unable to add product");
+                    return;
+                }
+
+                if (addNameEl) addNameEl.value = "";
+                if (addPriceEl) addPriceEl.value = "";
+                if (addImageEl) addImageEl.value = "";
+                if (addLocalEl) addLocalEl.value = "";
+
+                await refreshProductsFromApi();
+            } catch (err) {
+                console.log(err);
+                alert("Error adding product");
+            }
+        });
+
+        loadSampleEl?.addEventListener("click", async () => {
+            try {
+                loadSampleEl.disabled = true;
+                loadSampleEl.textContent = "Loading...";
+                // Mixed sample includes your local IMGES + fallback placeholders.
+                // UI will show online images for placeholder products.
+                await apiFetch("/add-sample");
+                await refreshProductsFromApi();
+            } catch (err) {
+                console.log(err);
+                alert("Unable to load sample products");
+            } finally {
+                loadSampleEl.disabled = false;
+                loadSampleEl.textContent = "Load Sample Products";
+            }
+        });
+
+        renderProductsGrid();
 
     } catch (err) {
         console.log("Error:", err);
     }
 }
 
+function getFilteredSortedProducts() {
+    const all = Array.isArray(productsPageState.all) ? productsPageState.all : [];
+    const query = String(productsPageState.query || "").trim().toLowerCase();
+
+    const minRaw = String(productsPageState.minPrice ?? "").trim();
+    const maxRaw = String(productsPageState.maxPrice ?? "").trim();
+
+    const hasMin = minRaw.length > 0 && Number.isFinite(Number(minRaw));
+    const hasMax = maxRaw.length > 0 && Number.isFinite(Number(maxRaw));
+
+    const minPrice = hasMin ? Number(minRaw) : null;
+    const maxPrice = hasMax ? Number(maxRaw) : null;
+
+    let items = all.filter((p) => {
+        const name = String(p?.name ?? "");
+        const price = Number(p?.price);
+
+        if (query && !name.toLowerCase().includes(query)) return false;
+        if (hasMin && Number.isFinite(price) && price < minPrice) return false;
+        if (hasMax && Number.isFinite(price) && price > maxPrice) return false;
+        return true;
+    });
+
+    const sort = productsPageState.sort;
+    if (sort === "price-asc") {
+        items = items.slice().sort((a, b) => (Number(a?.price) || 0) - (Number(b?.price) || 0));
+    } else if (sort === "price-desc") {
+        items = items.slice().sort((a, b) => (Number(b?.price) || 0) - (Number(a?.price) || 0));
+    } else if (sort === "name-asc") {
+        items = items.slice().sort((a, b) => String(a?.name || "").localeCompare(String(b?.name || "")));
+    } else if (sort === "name-desc") {
+        items = items.slice().sort((a, b) => String(b?.name || "").localeCompare(String(a?.name || "")));
+    }
+
+    return items;
+}
+
+function renderProductsGrid() {
+    const gridEl = document.getElementById("products-grid");
+    const countEl = document.getElementById("products-count");
+    if (!gridEl || !countEl) return;
+
+    const allCount = Array.isArray(productsPageState.all) ? productsPageState.all.length : 0;
+    const items = getFilteredSortedProducts();
+
+    const showing = items.length;
+    const queryActive = String(productsPageState.query || "").trim().length > 0;
+    const priceActive = String(productsPageState.minPrice || "").trim().length > 0 || String(productsPageState.maxPrice || "").trim().length > 0;
+
+    countEl.textContent = queryActive || priceActive
+        ? `Showing ${showing} of ${allCount} products`
+        : `${showing} products`;
+
+    if (showing === 0) {
+        gridEl.innerHTML = `<div class="card">No matching products found</div>`;
+        return;
+    }
+
+    gridEl.innerHTML = items
+        .map((p) => {
+            const imageUrl = getDisplayImageUrl(p);
+            const safeName = escapeHtml(p?.name);
+            const price = Number(p?.price) || 0;
+            const id = String(p?._id ?? "");
+            const fallback = placeholderUrlFromName(p?.name);
+
+            return `
+                <div class="card">
+                    <img src="${imageUrl}" alt="${safeName}" onerror="this.onerror=null;this.src='${fallback}'">
+                    <h3>${safeName}</h3>
+                    <p>₹${price}</p>
+                    <button onclick="addToCart('${id}')">🛒 Add to Cart</button>
+                </div>
+            `;
+        })
+        .join("");
+}
+
 // ================= ADD TO CART =================
 async function addToCart(productId) {
     try {
-        const res = await fetch("http://localhost:5000/cart", {
+        const res = await apiFetch("/cart", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json"
@@ -248,14 +646,87 @@ async function addToCart(productId) {
             body: JSON.stringify({ productId })
         });
 
-        const data = await res.json();
+        const data = (await readJsonFromResponse(res)) || { message: "Added to cart" };
 
         alert(data.message || "Added to cart");
 
         loadDashboard(); // update count
+        if (isSectionActive("cart")) loadCart();
 
     } catch (err) {
         console.log(err);
+    }
+}
+
+// ================= CART =================
+async function loadCart() {
+    document.getElementById("cart").innerHTML = `
+        <h1>🛒 Cart</h1>
+        <div class="card">Loading cart...</div>
+    `;
+
+    try {
+        const wrap = await apiJson("/cart");
+        const cart = wrap.data;
+
+        const items = Array.isArray(cart) ? cart : [];
+        const total = items.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
+
+        const itemsHtml = items.length
+            ? items
+                .map((item) => {
+                    const imageUrl = getDisplayImageUrl(item);
+                    const safeName = escapeHtml(item.name);
+                    const price = Number(item.price) || 0;
+                    const id = String(item._id ?? "");
+                    const fallback = placeholderUrlFromName(item.name);
+
+                    return `
+                        <div class="card cart-item">
+                            <img src="${imageUrl}" alt="${safeName}" onerror="this.onerror=null;this.src='${fallback}'">
+                            <h3>${safeName}</h3>
+                            <p>₹${price}</p>
+                            <button onclick="removeFromCart('${id}')">Remove</button>
+                        </div>
+                    `;
+                })
+                .join("")
+            : `<div class="card">Your cart is empty</div>`;
+
+        document.getElementById("cart").innerHTML = `
+            <div class="products-header">
+                <div>
+                    <h1 class="page-title">🛒 Cart</h1>
+                    <div class="page-subtitle">${items.length} items • Total: ₹${total}</div>
+                </div>
+                <div>
+                    <button onclick="showSection('checkout')">Go to Checkout</button>
+                </div>
+            </div>
+            <div class="grid">
+                ${itemsHtml}
+            </div>
+        `;
+    } catch (err) {
+        console.log(err);
+        document.getElementById("cart").innerHTML = `
+            <h1>🛒 Cart</h1>
+            <div class="card">Error loading cart</div>
+        `;
+    }
+}
+
+async function removeFromCart(cartItemId) {
+    try {
+        const res = await apiFetch(`/cart/${cartItemId}`, { method: "DELETE" });
+        const data = (await readJsonFromResponse(res)) || { message: "Removed" };
+        alert(data?.message || "Removed");
+        loadDashboard();
+        if (isSectionActive("cart")) loadCart();
+        if (isSectionActive("checkout")) loadCheckout();
+    } catch (err) {
+        console.log(err);
+        alert("Error removing item");
     }
 }
 
@@ -267,8 +738,8 @@ async function loadSales() {
     `;
 
     try {
-        const res = await fetch("http://localhost:5000/sales-summary");
-        const data = await res.json();
+        const wrap = await apiJson("/sales-summary");
+        const data = wrap.data;
 
         if (!data?.success) {
             document.getElementById("sales").innerHTML = `
@@ -448,8 +919,8 @@ function loadEmail() {
 // ================= CHECKOUT =================
 async function loadCheckout() {
     try {
-        const res = await fetch("http://localhost:5000/cart");
-        const cart = await res.json();
+        const wrap = await apiJson("/cart");
+        const cart = wrap.data;
 
         let total = 0;
         let items = "";
@@ -486,7 +957,7 @@ async function placeOrder() {
     }
 
     try {
-        const res = await fetch("http://localhost:5000/buy", {
+        const res = await apiFetch("/buy", {
             method: "POST",
             headers: {
                 "Content-Type": "application/json"
@@ -494,12 +965,13 @@ async function placeOrder() {
             body: JSON.stringify({ name, address })
         });
 
-        const data = await res.json();
+        const data = (await readJsonFromResponse(res)) || { message: "Order placed" };
 
         alert(data.message + (data.total ? " 💰 ₹" + data.total : ""));
 
         loadDashboard();
         loadCheckout();
+        if (isSectionActive("cart")) loadCart();
 
     } catch (err) {
         console.log(err);

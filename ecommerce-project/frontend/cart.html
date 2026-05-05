@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Cart</title>
+</head>
+
+<body>
+
+    <h1>🛒 Your Shopping Cart</h1>
+
+    <div id="cart"></div>
+    <h2 id="total"></h2>
+
+    <script>
+
+        // 🧪 AUTO ADD DEMO ITEMS (if cart empty)
+        if (!localStorage.getItem("cart")) {
+            const demoItems = [
+                {
+                    name: "Nike Shoes",
+                    price: 2500,
+                    image: "https://images.unsplash.com/photo-1542291026-7eec264c27ff"
+                },
+                {
+                    name: "iPhone 13",
+                    price: 70000,
+                    image: "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9"
+                },
+                {
+                    name: "Laptop Dell",
+                    price: 55000,
+                    image: "https://images.unsplash.com/photo-1517336714731-489689fd1ca8"
+                },
+                {
+                    name: "Smart Watch",
+                    price: 3000,
+                    image: "https://images.unsplash.com/photo-1519741497674-611481863552"
+                },
+                {
+                    name: "Headphones",
+                    price: 1500,
+                    image: "https://images.unsplash.com/photo-1518444065439-e933c06ce9cd"
+                },
+                {
+                    name: "Gaming Mouse",
+                    price: 800,
+                    image: "https://images.unsplash.com/photo-1587829741301-dc798b83add3"
+                },
+                {
+                    name: "Backpack",
+                    price: 1200,
+                    image: "https://images.unsplash.com/photo-1507525428034-b723cf961d3e"
+                }
+                
+  {
+    "name": "Nike Running Shoes",
+    "price": 3000,
+    "image": "https://images.unsplash.com/photo-1542291026-7eec264c27ff"
+  },
+  {
+    "name": "iPhone 13",
+    "price": 70000,
+    "image": "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9"
+  },
+  {
+    "name": "Laptop Dell",
+    "price": 55000,
+    "image": "https://images.unsplash.com/photo-1517336714731-489689fd1ca8"
+  },
+  {
+    "name": "Smart Watch",
+    "price": 2500,
+    "image": "https://images.unsplash.com/photo-1519741497674-611481863552"
+  },
+  {
+    "name": "Headphones",
+    "price": 1500,
+    "image": "https://images.unsplash.com/photo-1518444065439-e933c06ce9cd"
+  },
+  {
+    "name": "Gaming Mouse",
+    "price": 800,
+    "image": "https://images.unsplash.com/photo-1587829741301-dc798b83add3"
+  },
+  {
+    "name": "Keyboard",
+    "price": 1200,
+    "image": "https://images.unsplash.com/photo-1517336714731-489689fd1ca8"
+  },
+  {
+    "name": "Backpack",
+    "price": 1000,
+    "image": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e"
+  },
+  {
+    "name": "Camera DSLR",
+    "price": 45000,
+    "image": "https://images.unsplash.com/photo-1519183071298-a2962be96b98"
+  },
+  {
+    "name": "Bluetooth Speaker",
+    "price": 2000,
+    "image": "https://images.unsplash.com/photo-1585386959984-a4155224a1ad"
+  }
+
+            ];
+
+            localStorage.setItem("cart", JSON.stringify(demoItems));
+        }
+
+        // 🛒 LOAD CART
+        let cart = JSON.parse(localStorage.getItem("cart")) || [];
+
+        const container = document.getElementById("cart");
+        const totalDisplay = document.getElementById("total");
+
+        function loadCart() {
+            container.innerHTML = "";
+            let total = 0;
+
+            cart.forEach((item, index) => {
+                total += item.price;
+
+                const div = document.createElement("div");
+                div.className = "cart-card";
+
+                div.innerHTML = `
+      <img src="${item.image}">
+      <div class="cart-info">
+        <h3>${item.name}</h3>
+        <p>💰 Price: ₹${item.price}</p>
+        <p>⭐ Rating: 4.5</p>
+        <p>🚚 Delivery: 2 Days</p>
+        <button onclick="removeItem(${index})">❌ Remove</button>
+      </div>
+    `;
+
+                container.appendChild(div);
+            });
+
+            totalDisplay.innerHTML = "💵 Total Price: ₹" + total;
+        }
+
+        // ❌ REMOVE ITEM
+        function removeItem(index) {
+            cart.splice(index, 1);
+            localStorage.setItem("cart", JSON.stringify(cart));
+            loadCart();
+        }
+
+        // LOAD ON PAGE
+        loadCart();
+
+    </script>
+
+</body>
+
+</html>

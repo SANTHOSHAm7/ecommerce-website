@@ -12,6 +12,24 @@ app.use(express.json());
 // Serve local images from backend/IMGES at http://localhost:5000/images/<file>
 app.use("/images", express.static(path.join(__dirname, "IMGES")));
 
+// List local images available in backend/IMGES
+app.get("/image-files", (req, res) => {
+    try {
+        const imagesDir = path.join(__dirname, "IMGES");
+        const allowedExtensions = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
+
+        const files = fs.existsSync(imagesDir)
+            ? fs
+                .readdirSync(imagesDir)
+                .filter((fileName) => allowedExtensions.has(path.extname(fileName).toLowerCase()))
+            : [];
+
+        res.json({ success: true, files });
+    } catch (err) {
+        res.status(500).json({ success: false, message: "Error reading image files" });
+    }
+});
+
 /* ================= DATABASE ================= */
 
 mongoose.connect("mongodb://127.0.0.1:27017/ecommerce")
@@ -135,6 +153,35 @@ app.get("/products", async (req, res) => {
     }
 });
 
+// UPDATE product (name/price/image)
+app.patch("/products/:id", async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { name, price, image } = req.body || {};
+
+        const update = {};
+        if (typeof name === "string") update.name = name;
+        if (typeof price === "number" && Number.isFinite(price)) update.price = price;
+        if (typeof image === "string") update.image = image;
+
+        if (Object.keys(update).length === 0) {
+            return res.status(400).json({ success: false, message: "No valid fields to update" });
+        }
+
+        const updated = await Product.findByIdAndUpdate(id, update, {
+            new: true
+        });
+
+        if (!updated) {
+            return res.status(404).json({ success: false, message: "Product not found" });
+        }
+
+        res.json({ success: true, product: updated });
+    } catch (err) {
+        res.status(500).json({ success: false, message: "Error updating product" });
+    }
+});
+
 // ADD product
 app.post("/add-product", async (req, res) => {
     try {
@@ -154,6 +201,7 @@ app.get("/add-sample", async (req, res) => {
 
         const mode = String(req.query.mode || "").trim().toLowerCase();
         const localOnly = mode === "local" || mode === "local-only" || mode === "images-only";
+        const onlineOnly = mode === "online" || mode === "online-only";
 
         const imagesDir = path.join(__dirname, "IMGES");
         const allowedExtensions = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif"]);
@@ -184,6 +232,7 @@ app.get("/add-sample", async (req, res) => {
         );
 
         const placeholder = (name) => `/placeholder/${encodeURIComponent(name)}`;
+        const onlineImage = (seed) => `https://picsum.photos/seed/${encodeURIComponent(String(seed || "product"))}/900/600`;
 
         const fallbackCatalog = [
             // Electronics
@@ -348,7 +397,7 @@ app.get("/add-sample", async (req, res) => {
         const fallbackProducts = fallbackCatalog.map((p) => ({
             name: p.name,
             price: p.price,
-            image: placeholder(p.name)
+            image: onlineOnly ? onlineImage(p.seed || p.name) : placeholder(p.name)
         }));
 
         const seenNames = new Set(localNames);
@@ -360,18 +409,22 @@ app.get("/add-sample", async (req, res) => {
             dedupedFallbackProducts.push(p);
         }
 
-        const productsToInsert = localOnly
-            ? [...localImageProducts]
-            : [...localImageProducts, ...dedupedFallbackProducts];
+        const productsToInsert = onlineOnly
+            ? [...dedupedFallbackProducts]
+            : localOnly
+                ? [...localImageProducts]
+                : [...localImageProducts, ...dedupedFallbackProducts];
         await Product.insertMany(productsToInsert);
 
         res.json({
             success: true,
             message: localOnly
                 ? "✅ Sample products added (local images only)"
+                : onlineOnly
+                    ? "✅ Sample products added (online images only)"
                 : "✅ Sample products added",
             localImagesAdded: localImageProducts.length,
-            mode: localOnly ? "local-only" : "mixed"
+            mode: onlineOnly ? "online-only" : localOnly ? "local-only" : "mixed"
         });
 
     } catch (err) {
@@ -508,6 +561,19 @@ app.get("/sales-summary", async (req, res) => {
 
 /* ================= START ================= */
 
-app.listen(5000, () => {
-    console.log("🚀 Server running on http://localhost:5000");
+const PORT = Number(process.env.PORT) || 5000;
+
+const server = app.listen(PORT, () => {
+    console.log(`🚀 Server running on http://localhost:${PORT}`);
+});
+
+server.on("error", (err) => {
+    if (err && err.code === "EADDRINUSE") {
+        console.error(`❌ Port ${PORT} is already in use.`);
+        console.error("If the backend is already running, don't start it again.");
+        console.error("Stop the existing process (Ctrl+C) or run with a different port, e.g.: PORT=5001 node server.js");
+        process.exit(1);
+    }
+    console.error("❌ Server error:", err);
+    process.exit(1);
 });
